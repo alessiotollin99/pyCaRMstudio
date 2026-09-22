@@ -1,0 +1,5 @@
+# Safety net: any exception not already caught and turned into a friendly
+# st.error() (see app.py) still hits Streamlit's own error screen. Keeping
+# error details off there means end users never see a raw Python traceback.
+[client]
+showErrorDetails = false

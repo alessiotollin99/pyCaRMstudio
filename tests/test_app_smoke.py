@@ -20,6 +20,7 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parent.parent
 APP_PATH = ROOT / "app.py"
 ENV_XLSX = ROOT / "input_env.xlsx"
+SPACING_XLSX = ROOT / "spacing.xlsx"
 
 N_STEPS_SMOKE = 5
 
@@ -35,11 +36,13 @@ def test_single_bhe_default_run_completes():
     at.run()
     assert not at.exception, f"initial render raised: {at.exception}"
 
-    input_tab_labels = [t.label for t in at.tabs[:6]]
-    assert input_tab_labels == [
+    input_tab_bar = next(w for w in at.segmented_control if w.key == "input_tabs")
+    assert input_tab_bar.value == "ground", "expected the Ground tab selected by default"
+    assert input_tab_bar.options == [
         "1 Ground", "2 Borehole", "3 Fluid", "4 Environment", "5 Simulation",
         "6 Plant Schedule",
-    ], "expected numbered input tab labels with no checkmarks on a fresh load"
+    ], "expected numbered input tab labels with no checkmarks on a fresh load, and " \
+       "the Field Layout tab absent in Single BHE mode"
 
     env_uploader = _find(at.file_uploader, "Environmental data")
     env_uploader.set_value((
@@ -67,3 +70,299 @@ def test_single_bhe_default_run_completes():
         f"unexpected T_history shape {T_history.shape} for {N_STEPS_SMOKE} steps"
     )
     assert T_history.shape[1] == 1, "expected a single borehole for Single BHE mode"
+
+
+def test_add_plant_schedule_period_keeps_tab_selected():
+    """
+    Regression test for the Plant Schedule "＋ Add period" bug: clicking it
+    used to reset the input tab bar back to the first tab, because plain
+    st.tabs() can reset on any widget-triggered rerun (most reliably here,
+    since the click makes the Plant Schedule tab's own numbered/checkmark
+    label change text). The tab bar is now a keyed st.segmented_control,
+    whose selection lives in session_state under a stable key untouched by
+    label changes.
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    assert not at.exception, f"initial render raised: {at.exception}"
+
+    input_tab_bar = next(w for w in at.segmented_control if w.key == "input_tabs")
+    input_tab_bar.set_value("plant_schedule")
+    at.run()
+    assert not at.exception, f"switching to Plant Schedule raised: {at.exception}"
+
+    add_period = _find(at.button, "Add period")
+    add_period.click()
+    at.run()
+    assert not at.exception, f"clicking Add period raised: {at.exception}"
+
+    input_tab_bar = next(w for w in at.segmented_control if w.key == "input_tabs")
+    assert input_tab_bar.value == "plant_schedule", (
+        "adding a period should leave the user on the Plant Schedule tab"
+    )
+    assert len(at.session_state["plant_periods"][0]) == 1, (
+        "expected the new period to be appended to circuit 0's periods"
+    )
+
+
+def _enable_heat_flux_with_one_period(at):
+    """Switch the Plant Schedule tab to heat-flux mode and add one load period."""
+    input_tab_bar = next(w for w in at.segmented_control if w.key == "input_tabs")
+    input_tab_bar.set_value("plant_schedule")
+    at.run()
+    assert not at.exception, f"switching to Plant Schedule raised: {at.exception}"
+
+    at.checkbox(key="heat_flux_enabled").set_value(True)
+    at.run()
+    assert not at.exception, f"enabling heat flux mode raised: {at.exception}"
+
+    add_period = _find(at.button, "Add load period")
+    add_period.click()
+    at.run()
+    assert not at.exception, f"adding a load period raised: {at.exception}"
+
+
+def test_single_bhe_heat_flux_run_completes():
+    """
+    Regression test for the carm API-drift fix: Simulation(...) used to be
+    called with a nonexistent heat_flux=True kwarg (plus bare Q_buildings/
+    T_supply), which raised TypeError the moment heat-flux mode ran. It's
+    now built as carm.HeatFluxMode(...) and passed as heat_flux_mode=....
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    assert not at.exception, f"initial render raised: {at.exception}"
+
+    env_uploader = _find(at.file_uploader, "Environmental data")
+    env_uploader.set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render after upload raised: {at.exception}"
+
+    _enable_heat_flux_with_one_period(at)
+
+    run_button = _find(at.button, "Run simulation")
+    run_button.click()
+    at.run()
+
+    assert not at.exception, f"heat-flux-mode simulation run raised: {at.exception}"
+    assert any("Simulation complete" in s.value for s in at.success), (
+        "expected a 'Simulation complete!' success message"
+    )
+    assert at.session_state["simulation"].heat_flux is True, (
+        "expected the Simulation to have been built with heat_flux_mode set"
+    )
+
+
+def test_multi_bhe_series_heat_flux_run_completes():
+    """
+    Regression test for the carm API-drift fix: Multi BHE — Series combined
+    with heat-flux mode never populates simulation.Tf1 (only Tf1_groups),
+    so the app used to leave Tf1_arr as None, and the Time series results
+    tab (rendered unconditionally alongside the other result tabs) raised
+    AttributeError on Tf1_arr.shape. The app now reads simulation.Tf1_groups
+    for this mode combination.
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    assert not at.exception, f"initial render raised: {at.exception}"
+
+    at.radio(key="cfg_mode").set_value("Multi BHE — Series")
+    at.run()
+    assert not at.exception, f"switching to Multi BHE — Series raised: {at.exception}"
+
+    env_uploader = _find(at.file_uploader, "Environmental data")
+    env_uploader.set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    field_uploader = _find(at.file_uploader, "Field layout")
+    field_uploader.set_value((
+        "spacing.xlsx",
+        SPACING_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render after upload raised: {at.exception}"
+
+    _enable_heat_flux_with_one_period(at)
+
+    run_button = _find(at.button, "Run simulation")
+    run_button.click()
+    at.run()
+
+    assert not at.exception, f"series heat-flux-mode simulation run raised: {at.exception}"
+    assert any("Simulation complete" in s.value for s in at.success), (
+        "expected a 'Simulation complete!' success message"
+    )
+
+    # 3 default series groups (0,1,2 / 3,4,5 / 6,7,8) over 9 BHEs.
+    Tf1_arr = at.session_state["Tf1_arr"]
+    assert Tf1_arr is not None, "expected Tf1_arr to be populated from simulation.Tf1_groups"
+    assert Tf1_arr.shape == (3, N_STEPS_SMOKE), (
+        f"expected Tf1_arr shaped (n_groups, n_steps), got {Tf1_arr.shape}"
+    )
+
+
+def test_multi_bhe_parallel_run_completes():
+    """
+    Multi BHE — Parallel was only ever exercised for its input-tab defaults
+    (test_default_values.py) and never actually run — unlike Multi BHE —
+    Series, which test_multi_bhe_series_heat_flux_run_completes drives
+    end to end. This covers the parallel solver path (simulation.run(
+    parallel=True)) and the per-BHE Borehole result tabs (render_borehole's
+    n_bhes > 1 branch, untouched by every other test here since they all
+    stay in Single BHE mode).
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    assert not at.exception, f"initial render raised: {at.exception}"
+
+    at.radio(key="cfg_mode").set_value("Multi BHE — Parallel")
+    at.run()
+    assert not at.exception, f"switching to Multi BHE — Parallel raised: {at.exception}"
+
+    env_uploader = _find(at.file_uploader, "Environmental data")
+    env_uploader.set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    field_uploader = _find(at.file_uploader, "Field layout")
+    field_uploader.set_value((
+        "spacing.xlsx",
+        SPACING_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render after upload raised: {at.exception}"
+
+    run_button = _find(at.button, "Run simulation")
+    run_button.click()
+    at.run()
+
+    assert not at.exception, f"parallel simulation run raised: {at.exception}"
+    assert any("Simulation complete" in s.value for s in at.success), (
+        "expected a 'Simulation complete!' success message"
+    )
+
+    # 9 default field BHEs (FIELD_DEFAULTS["n_bhes"]), each its own circuit.
+    T_history = at.session_state["T_history"]
+    assert T_history.shape[1] == 9, (
+        f"expected 9 boreholes for the default field, got shape {T_history.shape}"
+    )
+
+    # Multi-BHE Borehole tab renders one st.tabs() sub-tab per BHE (bore_0,
+    # bore_1, ...) instead of the flat Single-BHE layout checked elsewhere.
+    bore_qty_0 = next(m for m in at.multiselect if m.key == "bore_0_qty")
+    bore_qty_8 = next(m for m in at.multiselect if m.key == "bore_8_qty")
+    assert bore_qty_0.value == bore_qty_8.value == [
+        "Shell (borehole wall)", "Core (grout)", "Fluid down", "Fluid up",
+    ]
+
+
+def test_helical_variable_grout_properties_run_renders_grout_tab():
+    """
+    Variable grout properties (soil-moisture/irrigation, Helical-only) were
+    never run end to end: test_default_values.py only pins the checkbox's
+    default value. This exercises the whole feature branch in app.py (the
+    BoreholeGeometry(D_irrigation=..., perf_fraction=...) construction and
+    the env_input.water_input schedule) and the Grout Properties result tab
+    (render_grout_properties), which only appears when
+    hasattr(simulation, "bh_p_varprops") — otherwise dead code as far as
+    the test suite is concerned.
+    """
+    # cfg_D0 only picks up its pipe-type-specific default (D0_PIPE_TYPE_OVERRIDES)
+    # on its first-ever render for the session (see test_default_values.py's
+    # test_borehole_d0_override_for_helical_pipe_type) -- pre-seed pipe_type
+    # instead of switching after an initial render on SingleUtube's D0.
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.session_state["cfg_pipe_type"] = "Helical"
+    at.run()
+    assert not at.exception, f"initial Helical render raised: {at.exception}"
+
+    at.checkbox(key="cfg_vp_enabled").set_value(True)
+    at.run()
+    assert not at.exception, f"enabling variable grout properties raised: {at.exception}"
+
+    add_period = _find(at.button, "Add irrigation period")
+    add_period.click()
+    at.run()
+    assert not at.exception, f"adding an irrigation period raised: {at.exception}"
+
+    env_uploader = _find(at.file_uploader, "Environmental data")
+    env_uploader.set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render after upload raised: {at.exception}"
+
+    run_button = _find(at.button, "Run simulation")
+    run_button.click()
+    at.run()
+
+    assert not at.exception, f"variable-grout-properties simulation run raised: {at.exception}"
+    assert any("Simulation complete" in s.value for s in at.success), (
+        "expected a 'Simulation complete!' success message"
+    )
+
+    result_tab_bar = next(w for w in at.segmented_control if w.key == "result_tabs")
+    assert "Grout Properties" in result_tab_bar.options, (
+        "expected the Grout Properties tab once simulation.bh_p_varprops exists"
+    )
+
+
+def test_results_ground_and_borehole_tabs_render():
+    """
+    Regression test for the merged Ground results tab (ground layer only,
+    replacing the old Surface/Middle/Bottom three-tab row and dropping the
+    sup/inf padding) and the per-BHE Borehole tab. render_tab_bar renders
+    every result tab's body on every rerun regardless of which is visually
+    active (see its docstring), so these widgets are checkable without
+    switching tabs.
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+
+    env_uploader = _find(at.file_uploader, "Environmental data")
+    env_uploader.set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+
+    run_button = _find(at.button, "Run simulation")
+    run_button.click()
+    at.run()
+    assert not at.exception, f"simulation run raised: {at.exception}"
+
+    result_tab_bar = next(w for w in at.segmented_control if w.key == "result_tabs")
+    assert result_tab_bar.options == ["Ground", "Borehole", "Time series", "Ground Energy"], (
+        "expected the three Ground sub-tabs collapsed into one, and Borehole "
+        "kept as its own top-level tab"
+    )
+
+    ground_step = next(s for s in at.slider if s.key == "ground_step")
+    assert ground_step.min == 1 and ground_step.max == N_STEPS_SMOKE
+
+    ground_step.set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"moving the Ground timestep slider raised: {at.exception}"
+
+    # Single BHE mode -> render_borehole skips the per-BHE tabs (key "bore_0").
+    bore_qty = next(m for m in at.multiselect if m.key == "bore_0_qty")
+    assert bore_qty.value == [
+        "Shell (borehole wall)", "Core (grout)", "Fluid down", "Fluid up",
+    ], "expected all SingleUtube quantities selected by default"

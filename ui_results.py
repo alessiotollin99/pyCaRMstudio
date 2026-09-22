@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Results rendering: tables and interactive Plotly plots for CaRM App.
+Results rendering: tables and interactive Plotly plots for pyCaRMstudio.
 """
 
 import io
 
 import numpy as np
 import pandas as pd
+import plotly.colors as pc
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -21,9 +22,20 @@ LAYOUT = dict(
 )
 
 
-def _depth_yaxis(z_bottom: float) -> dict:
-    """Y-axis with 0 at top and z_bottom (negative) at bottom."""
-    return dict(range=[z_bottom, 0], title="Depth [m]")
+def _depth_yaxis(depth: np.ndarray) -> dict:
+    """Y-axis tightly bounded to the actual depth data — deepest point at
+    the bottom, shallowest at the top. A hardcoded top of 0 here (instead
+    of depth's own max) padded the chart with blank space above data that
+    actually starts at -L_sup, making the curve look like it only "starts"
+    partway down the chart."""
+    return dict(range=[float(depth.min()), float(depth.max())], title="Depth [m]")
+
+
+def _step_slider(n_steps: int, key_prefix: str) -> int:
+    """Timestep slider."""
+    step_key = f"{key_prefix}_step"
+    st.session_state.setdefault(step_key, max(1, n_steps // 2))
+    return st.slider("Timestep", 1, n_steps, key=step_key)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -127,181 +139,96 @@ def _quantity_labels(pipe_type: str, supply_and_return: str = "1_2") -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SUB-TAB: Ground — Surface
+# TAB: Ground
 # ─────────────────────────────────────────────────────────────────────────────
 
-def render_ground_surface(T_history, n_bhes, nsup, dt, n_steps, L_sup):
-    st.subheader("Surface ground layer [°C]")
-    all_steps = list(range(1, n_steps + 1))
-    defaults  = sorted({1, n_steps//4, n_steps//2, 3*n_steps//4, n_steps})
-    sel_steps = st.multiselect("Timesteps", all_steps,
-                               default=[s for s in defaults if s <= n_steps],
-                               key="sup_steps")
-    bhe_sup = st.selectbox("BHE", list(range(n_bhes)), key="sup_bhe") if n_bhes > 1 else 0
-
-    if not sel_steps:
-        return
-
-    sup_depths = np.linspace(0, -L_sup, nsup)
-    df = pd.DataFrame(
-        {f"step {s} ({s*dt/3600:.0f} h)": T_history[s, bhe_sup, :nsup]
-         for s in sel_steps},
-        index=[f"{d:.3f}" for d in sup_depths],
+def render_ground(T_history, n_bhes, nsup, nground, n_steps, ground_depth,
+                  n_mesh, m_mesh, model):
+    """Ground layer only (depth vs radius) — the layer with real radial
+    variation. The sup and inf layers have none (see CONTEXT.md's
+    sup/ground/inf layer entry: a single value per depth, no radial mesh),
+    so they're left off this plot rather than padded in as flat bands.
+    """
+    st.subheader("Ground temperature [°C]")
+    st.caption(
+        "Ground layer — depth vs radius, viridis, vmin/vmax fixed across "
+        "all timesteps."
     )
-    df.index.name = "depth [m]"
 
-    fig = go.Figure()
-    for s in sel_steps:
-        fig.add_trace(go.Scatter(
-            x=T_history[s, bhe_sup, :nsup], y=sup_depths,
-            mode="lines+markers", name=f"step {s} ({s*dt/3600:.0f} h)",
-            hovertemplate="T = %{x:.3f} °C<br>z = %{y:.3f} m<extra></extra>",
-        ))
-    fig.update_layout(**LAYOUT, xaxis_title="Temperature [°C]",
-                      yaxis=_depth_yaxis(-L_sup), height=420,
-                      legend=dict(orientation="h", y=-0.25))
-    st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(df, use_container_width=True)
-    _download_row(df, "Ground Surface", f"ground_surface_bhe{bhe_sup}")
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SUB-TAB: Ground — Middle
-# ─────────────────────────────────────────────────────────────────────────────
-
-def render_ground_middle(T_history, n_bhes, nsup, nground, dt, n_steps,
-                         depth, n_mesh, m_mesh, model, D0):
-    st.subheader("Middle ground layer [°C]")
-    st.caption("Smooth contour map — depth vs radius. vmin/vmax fixed across all timesteps.")
-
-    col1, col2 = st.columns([3, 1])
-    step_mid = col1.slider("Timestep", 1, n_steps, n_steps // 2, key="mid_step")
-    bhe_mid  = col2.selectbox("BHE", list(range(n_bhes)), key="mid_bhe") if n_bhes > 1 else 0
-
-    # global colour range: all timesteps, this BHE
-    T_all = T_history[1:, bhe_mid, nsup: nsup + nground].reshape(n_steps, m_mesh, n_mesh)
-    vmin  = float(T_all.min())
-    vmax  = float(T_all.max())
+    bhe = st.selectbox("BHE", list(range(n_bhes)), key="ground_bhe") if n_bhes > 1 else 0
 
     r0_val = model.ground[0].r0        # = D0 / 2
-    rn_val = model.ground[bhe_mid].rn
+    rn_val = model.ground[bhe].rn
     radius = np.linspace(r0_val, rn_val, n_mesh)
 
-    T_mid = T_history[step_mid, bhe_mid, nsup: nsup + nground].reshape(m_mesh, n_mesh)
+    def _frame(step):
+        return T_history[step, bhe, nsup: nsup + nground].reshape(m_mesh, n_mesh)
 
-    # depth domain: from -L_sup to -L_sup-Lbore (depth array already correct)
-    z_top    = float(depth[0])   # e.g. -L_sup
-    z_bottom = float(depth[-1])  # e.g. -L_sup - Lbore
+    # global colour range: all timesteps, this BHE — vectorized rather than
+    # one _frame() call per step, so this doesn't slow down every rerun
+    # regardless of how many timesteps there are.
+    hist_slice = T_history[1: n_steps + 1, bhe, nsup: nsup + nground]
+    vmin, vmax = float(hist_slice.min()), float(hist_slice.max())
 
-    fig = go.Figure(go.Contour(
-        z=T_mid, x=np.round(radius, 4), y=np.round(depth, 4),
-        colorscale="RdYlGn_r",
+    step = _step_slider(n_steps, key_prefix="ground")
+    Z = _frame(step)
+
+    fig = go.Figure(go.Heatmap(
+        z=Z, x=np.round(radius, 4), y=np.round(ground_depth, 4),
+        colorscale="Viridis",
         zmin=vmin, zmax=vmax,
-        contours=dict(
-            coloring="heatmap",
-            showlabels=True,
-            labelfont=dict(size=9, color="black"),
-        ),
         colorbar=dict(title="T [°C]", thickness=15),
         hovertemplate="r = %{x:.4f} m<br>z = %{y:.3f} m<br>T = %{z:.3f} °C<extra></extra>",
     ))
     fig.update_layout(
         **LAYOUT,
         xaxis=dict(title="Radius [m]", range=[float(radius[0]), float(radius[-1])]),
-        yaxis=dict(title="Depth [m]",  range=[z_bottom, z_top]),
+        yaxis=dict(title="Depth [m]",  range=[float(ground_depth[-1]), float(ground_depth[0])]),
         height=700,
     )
     st.plotly_chart(fig, use_container_width=True)
     st.caption(f"Colour scale fixed: vmin = {vmin:.2f} °C, vmax = {vmax:.2f} °C")
 
     df = pd.DataFrame(
-        T_mid,
-        index=[f"{d:.3f}" for d in depth],
+        Z,
+        index=[f"{d:.3f}" for d in ground_depth],
         columns=[f"{r:.4f}" for r in radius],
     )
     df.index.name = "depth [m]"
     df.columns.name = "radius [m]"
     st.dataframe(df, use_container_width=True)
-    _download_row(df, "Ground Middle", f"ground_middle_bhe{bhe_mid}_step{step_mid}")
+    _download_row(df, "Ground", f"ground_bhe{bhe}_step{step}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SUB-TAB: Ground — Bottom
+# TAB: Borehole
 # ─────────────────────────────────────────────────────────────────────────────
 
-def render_ground_bottom(T_history, n_bhes, nsup, nground, dt, n_steps,
-                         depth, m_mesh, m_mesh_inf, dz, props_b):
-    st.subheader("Bottom ground layer [°C]")
-    all_steps = list(range(1, n_steps + 1))
-    defaults  = sorted({1, n_steps//4, n_steps//2, 3*n_steps//4, n_steps})
-    sel_steps = st.multiselect("Timesteps", all_steps,
-                               default=[s for s in defaults if s <= n_steps],
-                               key="bot_steps")
-    bhe_bot = st.selectbox("BHE", list(range(n_bhes)), key="bot_bhe") if n_bhes > 1 else 0
-
-    if not sel_steps:
-        return
-
-    bot_start  = nsup + nground + m_mesh * props_b.n_equations
-    bot_depths = np.linspace(depth[-1] - dz, depth[-1] - dz * m_mesh_inf, m_mesh_inf)
-
-    df = pd.DataFrame(
-        {f"step {s} ({s*dt/3600:.0f} h)":
-         T_history[s, bhe_bot, bot_start: bot_start + m_mesh_inf]
-         for s in sel_steps},
-        index=[f"{d:.3f}" for d in bot_depths],
-    )
-    df.index.name = "depth [m]"
-
-    fig = go.Figure()
-    for s in sel_steps:
-        fig.add_trace(go.Scatter(
-            x=T_history[s, bhe_bot, bot_start: bot_start + m_mesh_inf],
-            y=bot_depths,
-            mode="lines+markers", name=f"step {s} ({s*dt/3600:.0f} h)",
-            hovertemplate="T = %{x:.3f} °C<br>z = %{y:.3f} m<extra></extra>",
-        ))
-    fig.update_layout(**LAYOUT, xaxis_title="Temperature [°C]",
-                      yaxis=_depth_yaxis(bot_depths[-1]), height=420,
-                      legend=dict(orientation="h", y=-0.25))
-    st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(df, use_container_width=True)
-    _download_row(df, "Ground Bottom", f"ground_bottom_bhe{bhe_bot}")
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SUB-TAB: Borehole
-# ─────────────────────────────────────────────────────────────────────────────
-
-def render_borehole(T_history, n_bhes, slices, depth, n_steps, dt,
-                    pipe_type, supply_and_return, m_mesh):
-    st.subheader("Borehole temperatures [°C]")
-    st.caption("Select which quantities to overlay. Y-axis adapts automatically.")
-
-    col1, col2 = st.columns(2)
-    step_bore = col1.slider("Timestep", 1, n_steps, n_steps // 2, key="bore_step")
-    bhe_bore  = col2.selectbox("BHE", list(range(n_bhes)), key="bore_bhe") if n_bhes > 1 else 0
+def _render_borehole_panel(T_history, bhe, slices, depth, n_steps,
+                           pipe_type, supply_and_return, key_prefix):
+    step = _step_slider(n_steps, key_prefix=key_prefix)
 
     qty_map  = _quantity_labels(pipe_type, supply_and_return)
     selected = st.multiselect(
         "Quantities to plot",
         list(qty_map.keys()),
         default=list(qty_map.keys()),
-        key="bore_qty",
+        key=f"{key_prefix}_qty",
     )
 
     if not selected:
         st.info("Select at least one quantity.")
         return
 
-    fig = go.Figure()
+    colors  = pc.sample_colorscale("Viridis", max(len(selected), 2))
+    fig     = go.Figure()
     df_data = {}
-    for label in selected:
+    for label, color in zip(selected, colors):
         sl_key = qty_map[label]
-        vals   = T_history[step_bore, bhe_bore, slices[sl_key]]
+        vals   = T_history[step, bhe, slices[sl_key]]
         fig.add_trace(go.Scatter(
             x=vals, y=depth, mode="lines+markers", name=label,
-            marker=dict(size=5),
+            marker=dict(size=5), line=dict(color=color),
             hovertemplate=f"{label} = %{{x:.3f}} °C<br>z = %{{y:.3f}} m<extra></extra>",
         ))
         df_data[f"{label} [°C]"] = vals
@@ -310,16 +237,36 @@ def render_borehole(T_history, n_bhes, slices, depth, n_steps, dt,
     fig.update_layout(
         **LAYOUT,
         xaxis_title="Temperature [°C]",
-        yaxis=_depth_yaxis(depth[-1]),
+        yaxis=_depth_yaxis(depth),
         height=540,
         legend=dict(orientation="h", y=-0.2),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    # Key includes *which* quantities are selected, not just key_prefix, so
+    # deselecting one forces Streamlit to remount the chart from scratch
+    # instead of an in-place update that can leave the old trace on screen.
+    fig_key = f"{key_prefix}_fig_{'|'.join(sorted(selected))}"
+    st.plotly_chart(fig, use_container_width=True, key=fig_key)
 
     df = pd.DataFrame(df_data, index=[f"{d:.3f}" for d in depth])
     df.index.name = "depth [m]"
-    st.dataframe(df, use_container_width=True)
-    _download_row(df, "Borehole", f"borehole_bhe{bhe_bore}_step{step_bore}")
+    st.dataframe(df, use_container_width=True, key=f"{key_prefix}_df")
+    _download_row(df, "Borehole", f"borehole_bhe{bhe}_step{step}")
+
+
+def render_borehole(T_history, n_bhes, slices, depth, n_steps,
+                    pipe_type, supply_and_return):
+    st.subheader("Borehole temperatures [°C]")
+    st.caption("Select which quantities to overlay. Y-axis adapts automatically.")
+
+    if n_bhes > 1:
+        tabs = st.tabs([f"BHE {i}" for i in range(n_bhes)])
+        for i, tab in enumerate(tabs):
+            with tab:
+                _render_borehole_panel(T_history, i, slices, depth, n_steps,
+                                       pipe_type, supply_and_return, key_prefix=f"bore_{i}")
+    else:
+        _render_borehole_panel(T_history, 0, slices, depth, n_steps,
+                               pipe_type, supply_and_return, key_prefix="bore_0")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

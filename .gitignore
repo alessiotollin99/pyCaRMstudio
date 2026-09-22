@@ -221,6 +221,8 @@ __marimo__/
 results/
 
 # claude files
+.claude/
 CLAUDE.md
+CONTEXT.md
 docs/
 .scratch/

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-UI components: input tabs for CaRM App.
+UI components: input tabs for pyCaRMstudio.
 """
 
 import datetime as dt
@@ -281,8 +281,15 @@ def render_variable_props_section(pipe_type: str, D0: float) -> dict:
         else:
             periods[j] = (pd_start_new, pd_end_new, rate_new)
 
-    for j in reversed(to_delete):
-        periods.pop(j)
+    if to_delete:
+        for j in reversed(to_delete):
+            periods.pop(j)
+        st.session_state[key_p] = periods
+        # A row deleted this run was already drawn above (with its old
+        # values) before we popped it — without a rerun it would still
+        # flash on screen once more, and a newly added row below wouldn't
+        # appear until some *other* widget triggered a rerun.
+        st.rerun()
 
     if st.button("＋ Add irrigation period"):
         # Anchor the default period to the Environment tab's simulation start
@@ -290,6 +297,8 @@ def render_variable_props_section(pipe_type: str, D0: float) -> dict:
         # added period actually overlaps the simulated window by default.
         anchor = st.session_state.get("env_tau_date", dt.date(2024, 1, 1))
         periods.append((anchor, anchor + dt.timedelta(days=14), d["water_rate"]))
+        st.session_state[key_p] = periods
+        st.rerun()
 
     st.session_state[key_p] = periods
     if not periods:
@@ -524,12 +533,15 @@ def render_field_tab(mode: str):
             if c2.button("✕", key=f"del_grp_{g}"):
                 to_del.append(g)
 
-        for g in reversed(to_del):
-            st.session_state["series_groups"].pop(g)
+        if to_del:
+            for g in reversed(to_del):
+                st.session_state["series_groups"].pop(g)
+            st.rerun()
 
         if st.button("＋ Add group"):
             n_existing = len(st.session_state["series_groups"])
             st.session_state["series_groups"].append({"ids": str(n_existing * 3)})
+            st.rerun()
 
         # build groups dict
         groups = {}
@@ -649,14 +661,19 @@ def render_heat_flux_tab(n_steps: int, dt_s: int, sim_start) -> dict:
         )
         st.divider()
 
-    for j in reversed(to_delete):
-        periods.pop(j)
+    if to_delete:
+        for j in reversed(to_delete):
+            periods.pop(j)
+        st.session_state[key_p] = periods
+        st.rerun()
 
     if st.button("＋ Add load period"):
         anchor = periods[-1][1] if periods else (sim_start or dt.date(2024, 1, 1))
         periods.append(
             (anchor, anchor + dt.timedelta(days=90), d["Q_load"], d["T_supply"])
         )
+        st.session_state[key_p] = periods
+        st.rerun()
 
     st.session_state[key_p] = periods
     if not periods:
@@ -829,13 +846,21 @@ def render_plant_schedule_tab(mode: str, n_steps: int, dt_s: int,
                 )
                 st.divider()
 
-            for j in reversed(to_delete):
-                periods_i.pop(j)
+            if to_delete:
+                for j in reversed(to_delete):
+                    periods_i.pop(j)
+                st.session_state[key_p][i] = periods_i
+                # See the irrigation-schedule rerun note above: a row
+                # mutated this run has already been drawn with stale
+                # values by the time we get here, so redraw immediately.
+                st.rerun()
 
             if st.button("＋ Add period", key=f"add_{i}"):
                 default_end = sim_start + _dt.timedelta(days=90)
                 default_tf1 = circuits_out[-1]["periods"][-1][4] if circuits_out and circuits_out[-1]["periods"] else PLANT_DEFAULTS["tf1_new_period"]
                 periods_i.append((sim_start, default_end, 0, 24, default_tf1))
+                st.session_state[key_p][i] = periods_i
+                st.rerun()
 
             st.session_state[key_p][i] = periods_i
 

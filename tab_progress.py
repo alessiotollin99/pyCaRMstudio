@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Numbered, checkmark-when-filled progress indicator for CaRM App's input
+Numbered, checkmark-when-filled progress indicator for pyCaRMstudio's input
 tabs.
 
 Purely informational: this module only *computes* whether a tab's tracked
@@ -285,7 +285,7 @@ def tab_progress(session_state, mode: str) -> dict:
 def build_tab_labels(session_state, mode: str) -> list:
     """
     Build the numbered, checkmark-when-filled label list (e.g. "1 Ground",
-    "2 Borehole ✓", ...) for ``st.tabs([...])``, in fill-in order.
+    "2 Borehole ✓", ...) for app.py's tab bar, in fill-in order.
     """
     labels = []
     for i, (name, filled) in enumerate(tab_progress(session_state, mode).items(), start=1):

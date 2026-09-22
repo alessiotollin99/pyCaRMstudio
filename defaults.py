@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Default values and lookup tables for CaRM App.
+Default values and lookup tables for pyCaRMstudio.
 """
 
 import datetime as dt

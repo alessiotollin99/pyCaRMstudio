@@ -1,7 +1,7 @@
 [project]
-name = "carm-app"
+name = "pyCaRMstudio"
 version = "0.1.0"
-description = "Streamlit web interface for the pyCaRM borehole heat exchanger simulation library"
+description = "Streamlit web interface for the pyCaRM-BHE borehole heat exchanger simulation library"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
@@ -12,12 +12,8 @@ dependencies = [
     "openpyxl>=3.1",
     "numpy>=2.0",
     "CoolProp>=7.0",
+    "pyCaRM-BHE>=0.1.0",
 ]
-
-# The carm library itself is a separate sibling repo (../CaRM) and is not
-# declared here since pip's native pyproject support doesn't resolve
-# relative local path dependencies reliably. Install it separately:
-#   pip install -e ../CaRM
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
