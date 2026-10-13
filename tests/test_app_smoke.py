@@ -366,3 +366,50 @@ def test_results_ground_and_borehole_tabs_render():
     assert bore_qty.value == [
         "Shell (borehole wall)", "Core (grout)", "Fluid down", "Fluid up",
     ], "expected all SingleUtube quantities selected by default"
+
+
+def test_low_memory_run_falls_back_to_disk_backed_history(monkeypatch):
+    """
+    pyCaRM-BHE >= 0.2.0 raises MemoryError before the first step when an
+    in-RAM T_history would not fit. The app must not report that as a bad
+    input: it reruns with history_path= so T_history is written to a .npy
+    under results/, and the results still render.
+    """
+    import carm.simulation.solver as solver
+
+    class _NoMemory:
+        available = 0
+
+    monkeypatch.setattr(solver.psutil, "virtual_memory", lambda: _NoMemory())
+
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    _find(at.file_uploader, "Environmental data").set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    _find(at.button, "Run simulation").click()
+    at.run()
+
+    assert not at.exception, f"simulation run raised: {at.exception}"
+    assert not at.error, f"expected no error message, got {[e.value for e in at.error]}"
+    assert any("Simulation complete" in s.value for s in at.success)
+
+    history_path = at.session_state["simulation"].history_path
+    assert history_path is not None, "expected T_history to be written to disk"
+    assert history_path.parent == ROOT / "results"
+    assert history_path.is_file()
+    assert any(str(history_path) in i.value for i in at.info), (
+        "expected an info message telling the user where T_history was written"
+    )
+    assert at.session_state["T_history"].shape[0] == N_STEPS_SMOKE + 1
+
+    # Best-effort cleanup: on Windows the AppTest runtime can keep the memmap
+    # (and so the file) open past this point; results/ is gitignored anyway.
+    try:
+        history_path.unlink(missing_ok=True)
+    except PermissionError:
+        pass

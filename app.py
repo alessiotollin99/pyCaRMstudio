@@ -8,6 +8,7 @@ Run with:
 
 import io
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -407,12 +408,23 @@ if run:
 
             simulation = Simulation(**sim_kwargs)
 
+            run_kwargs = dict(save_results=save_results)
             if mode == "Multi BHE — Parallel":
-                T_history = simulation.run(parallel=True, save_results=save_results)
+                run_kwargs["parallel"] = True
             elif mode == "Multi BHE — Series":
-                T_history = simulation.run(series=True, save_results=save_results)
-            else:
-                T_history = simulation.run(save_results=save_results)
+                run_kwargs["series"] = True
+            try:
+                T_history = simulation.run(**run_kwargs)
+            except MemoryError:
+                # pyCaRM-BHE checks before the first step whether T_history
+                # fits in RAM; when it doesn't, write it to a float32 .npy
+                # memmap instead. Timestamped so a rerun never reopens a file
+                # the previous run's memmap still holds.
+                history_path = (
+                    Path(__file__).resolve().parent / "results"
+                    / f"T_history_{datetime.now():%Y%m%d_%H%M%S_%f}.npy"
+                )
+                T_history = simulation.run(**run_kwargs, history_path=history_path)
 
             if heat_flux_enabled:
                 # Tf1 is computed internally step-by-step in heat flux mode —
@@ -561,11 +573,19 @@ if show_grout_tab:
 
 # raw download
 st.divider()
-buf = io.BytesIO()
-np.save(buf, T_history)
-st.download_button(
-    label="⬇ Download full T_history (.npy)",
-    data=buf.getvalue(),
-    file_name="T_history.npy",
-    mime="application/octet-stream",
-)
+if simulation.history_path is not None:
+    # Too large for RAM, so too large to buffer for a browser download too:
+    # point at the .npy pyCaRM-BHE already wrote instead.
+    st.info(
+        "T_history did not fit in memory, so it was written to disk as a "
+        f"float32 .npy file: {simulation.history_path}"
+    )
+else:
+    buf = io.BytesIO()
+    np.save(buf, T_history)
+    st.download_button(
+        label="⬇ Download full T_history (.npy)",
+        data=buf.getvalue(),
+        file_name="T_history.npy",
+        mime="application/octet-stream",
+    )
