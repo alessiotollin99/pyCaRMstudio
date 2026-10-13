@@ -17,6 +17,10 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+# Where on-disk run artifacts go: the FLS response cache and, when a run's
+# T_history is too large for RAM, its .npy memmap.
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+
 from ui_inputs import (
     render_ground_tab,
     render_borehole_tab,
@@ -397,6 +401,9 @@ if run:
             sim_kwargs = dict(
                 model=model, envinput=env_input, timesteps=dt, n_steps=n_steps,
                 envprops=env_props, mw_tot=mw_arr,
+                # Reruns of the same field reuse the FLS responses from disk
+                # (memory-mapped) instead of recomputing them.
+                fls_cache_dir=RESULTS_DIR / "fls_cache",
             )
             if heat_flux_enabled:
                 hf_mode = HeatFluxMode(Q_buildings=Q_buildings, T_supply=T_supply)
@@ -421,8 +428,7 @@ if run:
                 # memmap instead. Timestamped so a rerun never reopens a file
                 # the previous run's memmap still holds.
                 history_path = (
-                    Path(__file__).resolve().parent / "results"
-                    / f"T_history_{datetime.now():%Y%m%d_%H%M%S_%f}.npy"
+                    RESULTS_DIR / f"T_history_{datetime.now():%Y%m%d_%H%M%S_%f}.npy"
                 )
                 T_history = simulation.run(**run_kwargs, history_path=history_path)
 

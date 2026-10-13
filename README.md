@@ -45,6 +45,9 @@ This opens the app in your browser. From there:
 Requires Python 3.11+ and pyCaRM-BHE 0.2.2+. If the full temperature history (`T_history`) of
 a run would not fit in RAM, the app writes it to a `.npy` file under `results/` instead and
 shows its path in place of the download button.
+For irregular multi-BHE fields, the FLS thermal interference responses are cached in
+`results/fls_cache/`, so rerunning the same field reuses them instead of recomputing. The
+cache is never pruned; delete that folder to free the disk space.
 Results can differ from runs made with pyCaRM-BHE 0.1.0: since 0.2.0 the FLS thermal
 interference model includes the image source by default, and 0.2.2 corrects the FLS `sqrt`
 receiver radius (see the pyCaRM-BHE changelog).

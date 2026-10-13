@@ -413,3 +413,41 @@ def test_low_memory_run_falls_back_to_disk_backed_history(monkeypatch):
         history_path.unlink(missing_ok=True)
     except PermissionError:
         pass
+
+
+def test_irregular_field_run_caches_fls_responses():
+    """
+    The FLS thermal interference model only runs for irregular multi-BHE
+    layouts. Its responses are cached under results/fls_cache, so a rerun
+    of the same field memory-maps them instead of recomputing.
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    at.radio(key="cfg_mode").set_value("Multi BHE — Parallel")
+    at.run()
+    at.selectbox(key="cfg_field_layout").set_value("irregular")
+    _find(at.file_uploader, "Environmental data").set_value((
+        "input_env.xlsx",
+        ENV_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    _find(at.file_uploader, "Field layout").set_value((
+        "spacing.xlsx",
+        SPACING_XLSX.read_bytes(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ))
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render after upload raised: {at.exception}"
+
+    for _ in range(2):  # the second run reads the cache the first one wrote
+        _find(at.button, "Run simulation").click()
+        at.run()
+        assert not at.exception, f"irregular-field run raised: {at.exception}"
+        assert any("Simulation complete" in s.value for s in at.success)
+
+    simulation = at.session_state["simulation"]
+    fls_cache_dir = ROOT / "results" / "fls_cache"
+    assert simulation.fls_cache_dir == fls_cache_dir
+    assert simulation.fls is not None, "expected the FLS model for an irregular field"
+    assert list(fls_cache_dir.glob("fls_*.npy")), "expected a cached FLS response file"
