@@ -36,6 +36,9 @@ This opens the app in your browser. From there:
 
 1. Choose a simulation mode (single or multi-BHE) and pipe configuration in the sidebar.
 2. Upload the required input files (environmental data, and field layout for multi-BHE runs).
+   If you upload nothing, the example files `input_env.xlsx` and `spacing.xlsx` from the app
+   folder are used. Untick **Use example files when nothing is uploaded** in the sidebar to
+   turn that off.
 3. Fill in the input tabs (Ground, Borehole, Fluid, Environment, Simulation, Field Layout, Plant Schedule).
 4. Click **Run simulation** and inspect the results tabs — **Ground** (ground-layer temperature
    heatmap), **Borehole** (per-BHE cross-section, one tab per borehole), **Time series**, and

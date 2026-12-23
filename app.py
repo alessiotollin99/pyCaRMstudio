@@ -21,6 +21,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 # T_history is too large for RAM, its .npy memmap.
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
+# Example input files shipped with the repo, used when nothing is uploaded.
+EXAMPLE_ENV_XLSX = Path(__file__).resolve().parent / "input_env.xlsx"
+EXAMPLE_SPACING_XLSX = Path(__file__).resolve().parent / "spacing.xlsx"
+
 from ui_inputs import (
     render_ground_tab,
     render_borehole_tab,
@@ -127,7 +131,8 @@ def _preview_excel(file, required_cols: list, label: str):
     with st.sidebar.expander(f"{label} — preview ({len(df)} rows)"):
         st.dataframe(df.head(5), use_container_width=True)
 
-    file.seek(0)  # rewind so it can be re-read at run time
+    if hasattr(file, "seek"):
+        file.seek(0)  # rewind so it can be re-read at run time
     return df
 
 
@@ -135,7 +140,7 @@ st.sidebar.header("Session configuration")
 st.sidebar.caption(
     "Save every input parameter to a file, or load a previously saved one. "
     "Uploaded data files (environmental data, field layout) are not included "
-    "and must be re-uploaded by hand."
+    "and must be re-uploaded by hand, unless the example files are used."
 )
 config_upload = st.sidebar.file_uploader(
     "📂 Load configuration (.json)", type=["json"],
@@ -171,10 +176,21 @@ pipe_type = st.sidebar.selectbox(
 st.sidebar.divider()
 st.sidebar.header("Input files")
 
+use_example_files = st.sidebar.checkbox(
+    "Use example files when nothing is uploaded",
+    value=True,
+    help=f"Falls back to {EXAMPLE_ENV_XLSX.name} and {EXAMPLE_SPACING_XLSX.name} "
+         "from the app folder. An uploaded file always takes precedence.",
+    key="cfg_use_example_files",
+)
+
 env_file = st.sidebar.file_uploader(
     "Environmental data (.xlsx)", type=["xlsx"],
     help="Required columns: T_ext [°C], SolarRad [W/m²].",
 )
+if env_file is None and use_example_files:
+    env_file = EXAMPLE_ENV_XLSX
+    st.sidebar.caption(f"Using example file {EXAMPLE_ENV_XLSX.name}.")
 if env_file is not None:
     _preview_excel(env_file, ["T_ext", "SolarRad"], "Environmental data")
 
@@ -184,6 +200,9 @@ if mode in ["Multi BHE — Parallel", "Multi BHE — Series"]:
         "Field layout (.xlsx)", type=["xlsx"],
         help="Required columns: x [m], y [m] — one row per borehole.",
     )
+    if spacing_file is None and use_example_files:
+        spacing_file = EXAMPLE_SPACING_XLSX
+        st.sidebar.caption(f"Using example file {EXAMPLE_SPACING_XLSX.name}.")
     if spacing_file is not None:
         _preview_excel(spacing_file, ["x", "y"], "Field layout")
 
