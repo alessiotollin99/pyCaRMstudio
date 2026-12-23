@@ -72,6 +72,34 @@ def test_single_bhe_default_run_completes():
     assert T_history.shape[1] == 1, "expected a single borehole for Single BHE mode"
 
 
+def test_multi_bhe_run_without_uploads_uses_example_files():
+    """
+    With nothing uploaded, the app falls back to the example input_env.xlsx
+    and spacing.xlsx from the app folder (cfg_use_example_files, on by
+    default). Unticking it brings back the "please upload" error.
+    """
+    at = AppTest.from_file(str(APP_PATH), default_timeout=120)
+    at.run()
+    at.radio(key="cfg_mode").set_value("Multi BHE — Parallel")
+    at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.run()
+    assert not at.exception, f"render without uploads raised: {at.exception}"
+
+    _find(at.button, "Run simulation").click()
+    at.run()
+    assert not at.exception, f"run on the example files raised: {at.exception}"
+    assert any("Simulation complete" in s.value for s in at.success)
+    assert at.session_state["T_history"].shape[1] == 9, (
+        "expected the 9 boreholes of the example spacing.xlsx"
+    )
+
+    at.checkbox(key="cfg_use_example_files").set_value(False)
+    at.run()
+    _find(at.button, "Run simulation").click()
+    at.run()
+    assert any("upload the environmental data" in e.value for e in at.error)
+
+
 def test_add_plant_schedule_period_keeps_tab_selected():
     """
     Regression test for the Plant Schedule "＋ Add period" bug: clicking it
