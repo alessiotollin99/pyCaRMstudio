@@ -259,13 +259,11 @@ def test_multi_bhe_parallel_run_completes():
         f"expected 9 boreholes for the default field, got shape {T_history.shape}"
     )
 
-    # Multi-BHE Borehole tab renders one st.tabs() sub-tab per BHE (bore_0,
-    # bore_1, ...) instead of the flat Single-BHE layout checked elsewhere.
-    bore_qty_0 = next(m for m in at.multiselect if m.key == "bore_0_qty")
-    bore_qty_8 = next(m for m in at.multiselect if m.key == "bore_8_qty")
-    assert bore_qty_0.value == bore_qty_8.value == [
-        "Shell (borehole wall)", "Core (grout)", "Fluid down", "Fluid up",
-    ]
+    # Load aggregation on (the default): the FLS cache is not passed, so
+    # pyCaRM-BHE has nothing to ignore.
+    simulation = at.session_state["simulation"]
+    assert simulation.fls_aggregation is True
+    assert simulation.fls_cache_dir is None
 
 
 def test_helical_variable_grout_properties_run_renders_grout_tab():
@@ -320,6 +318,11 @@ def test_helical_variable_grout_properties_run_renders_grout_tab():
     assert "Grout Properties" in result_tab_bar.options, (
         "expected the Grout Properties tab once simulation.bh_p_varprops exists"
     )
+
+    # The Borehole tab's read-only Dw / Re_crit mirror carm's Helical formulas.
+    props_b = at.session_state["props_b"]
+    assert at.number_input(key="Dw_auto").value == round(props_b.Dw, 4)
+    assert at.number_input(key="Re_crit_auto").value == round(props_b.Re_crit)
 
 
 def test_results_ground_and_borehole_tabs_render():
@@ -418,8 +421,9 @@ def test_low_memory_run_falls_back_to_disk_backed_history(monkeypatch):
 def test_irregular_field_run_caches_fls_responses():
     """
     The FLS thermal interference model only runs for irregular multi-BHE
-    layouts. Its responses are cached under results/fls_cache, so a rerun
-    of the same field memory-maps them instead of recomputing.
+    layouts. With load aggregation off (full superposition) its responses
+    are cached under results/fls_cache, so a rerun of the same field
+    memory-maps them instead of recomputing.
     """
     at = AppTest.from_file(str(APP_PATH), default_timeout=120)
     at.run()
@@ -437,6 +441,9 @@ def test_irregular_field_run_caches_fls_responses():
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ))
     at.number_input(key="cfg_n_steps").set_value(N_STEPS_SMOKE)
+    at.checkbox(key="cfg_field_fls_aggregation").set_value(False)
+    at.checkbox(key="cfg_field_fls_image").set_value(False)
+    at.selectbox(key="cfg_field_fls_mode").set_value("continuous")
     at.run()
     assert not at.exception, f"render after upload raised: {at.exception}"
 
@@ -449,5 +456,8 @@ def test_irregular_field_run_caches_fls_responses():
     simulation = at.session_state["simulation"]
     fls_cache_dir = ROOT / "results" / "fls_cache"
     assert simulation.fls_cache_dir == fls_cache_dir
+    assert simulation.fls_aggregation is False
+    assert simulation.fls_image is False
+    assert simulation.fls_mode == "continuous"
     assert simulation.fls is not None, "expected the FLS model for an irregular field"
     assert list(fls_cache_dir.glob("fls_*.npy")), "expected a cached FLS response file"

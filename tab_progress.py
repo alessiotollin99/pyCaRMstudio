@@ -200,7 +200,8 @@ def _sim_filled(session_state) -> bool:
 
 def _field_filled(session_state) -> bool:
     d = FIELD_DEFAULTS
-    for field in ("n_bhes", "x_min", "y_min", "x_max", "y_max"):
+    for field in ("n_bhes", "x_min", "y_min", "x_max", "y_max",
+                  "fls_aggregation", "fls_image", "fls_mode"):
         if _differs(session_state, f"cfg_field_{field}", d[field]):
             return True
     if _differs(session_state, "cfg_field_layout", _FIELD_LAYOUT_DEFAULT):
