@@ -177,6 +177,10 @@ FIELD_DEFAULTS = dict(
     y_min  = -2.5,  # field y_min [m]
     x_max  = 12.5,  # field x_max [m]
     y_max  = 12.5,  # field y_max [m]
+    # FLS thermal interference — pyCaRM-BHE's own Simulation defaults.
+    fls_aggregation = True,    # load aggregation (False = full superposition)
+    fls_image       = True,    # add the FLS image source
+    fls_mode        = "sqrt",  # "sqrt" or "continuous"
 )
 
 # =============================================================================

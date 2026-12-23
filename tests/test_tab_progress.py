@@ -142,6 +142,12 @@ def test_field_layout_reacts_to_layout_type_change():
     assert progress["Field Layout"] is True
 
 
+def test_field_layout_reacts_to_fls_settings_change():
+    state = {"cfg_field_fls_aggregation": False}
+    progress = tab_progress(state, mode="Multi BHE — Parallel")
+    assert progress["Field Layout"] is True
+
+
 # =============================================================================
 # Plant Schedule: shallow, multi-trigger check
 # =============================================================================

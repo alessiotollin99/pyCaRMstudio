@@ -401,10 +401,19 @@ if run:
             sim_kwargs = dict(
                 model=model, envinput=env_input, timesteps=dt, n_steps=n_steps,
                 envprops=env_props, mw_tot=mw_arr,
-                # Reruns of the same field reuse the FLS responses from disk
-                # (memory-mapped) instead of recomputing them.
-                fls_cache_dir=RESULTS_DIR / "fls_cache",
             )
+            if field_p:
+                sim_kwargs.update(
+                    fls_aggregation=field_p["fls_aggregation"],
+                    fls_image=field_p["fls_image"],
+                    fls_mode=field_p["fls_mode"],
+                )
+                if not field_p["fls_aggregation"]:
+                    # Reruns of the same field reuse the FLS responses from
+                    # disk (memory-mapped) instead of recomputing them. The
+                    # cache only serves full superposition: pyCaRM-BHE ignores
+                    # it, with a warning, under load aggregation.
+                    sim_kwargs["fls_cache_dir"] = RESULTS_DIR / "fls_cache"
             if heat_flux_enabled:
                 hf_mode = HeatFluxMode(Q_buildings=Q_buildings, T_supply=T_supply)
                 sim_kwargs["heat_flux_mode"] = hf_mode

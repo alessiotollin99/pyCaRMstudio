@@ -120,6 +120,9 @@ def test_field_tab_defaults_in_multi_bhe_mode():
     assert at.number_input(key="cfg_field_y_min").value == FIELD_DEFAULTS["y_min"]
     assert at.number_input(key="cfg_field_x_max").value == FIELD_DEFAULTS["x_max"]
     assert at.number_input(key="cfg_field_y_max").value == FIELD_DEFAULTS["y_max"]
+    assert at.checkbox(key="cfg_field_fls_aggregation").value == FIELD_DEFAULTS["fls_aggregation"]
+    assert at.checkbox(key="cfg_field_fls_image").value == FIELD_DEFAULTS["fls_image"]
+    assert at.selectbox(key="cfg_field_fls_mode").value == FIELD_DEFAULTS["fls_mode"]
 
 
 def test_plant_schedule_tab_defaults():

@@ -42,15 +42,24 @@ This opens the app in your browser. From there:
    **Ground Energy**. Both the Ground and Borehole views have a timestep slider, rendered with a
    viridis colorscale.
 
-Requires Python 3.11+ and pyCaRM-BHE 0.2.2+. If the full temperature history (`T_history`) of
+Requires Python 3.11+ and pyCaRM-BHE 0.4.0+. If the full temperature history (`T_history`) of
 a run would not fit in RAM, the app writes it to a `.npy` file under `results/` instead and
 shows its path in place of the download button.
-For irregular multi-BHE fields, the FLS thermal interference responses are cached in
-`results/fls_cache/`, so rerunning the same field reuses them instead of recomputing. The
-cache is never pruned; delete that folder to free the disk space.
-Results can differ from runs made with pyCaRM-BHE 0.1.0: since 0.2.0 the FLS thermal
-interference model includes the image source by default, and 0.2.2 corrects the FLS `sqrt`
-receiver radius (see the pyCaRM-BHE changelog).
+For multi-BHE fields, the Field Layout tab has an **FLS thermal interference (advanced)**
+section: load aggregation (on by default, faster on long runs), the FLS image source (on by
+default) and the FLS method (`sqrt` or `continuous`).
+With load aggregation off (exact full superposition), the FLS responses of irregular fields
+are cached in `results/fls_cache/`, so rerunning the same field reuses them instead of
+recomputing. With load aggregation on, the cache is not used. The cache is never pruned;
+delete that folder to free the disk space.
+Results can differ from runs made with earlier pyCaRM-BHE versions (see the pyCaRM-BHE
+changelog):
+- 0.2.0 adds the FLS image source by default, and 0.2.2 corrects the FLS `sqrt` receiver radius.
+- 0.3.0 uses coiled-pipe convection correlations for the Helical pipe, and fixes the laminar
+  Nusselt number of every pipe type. The Borehole tab shows the Helical curvature diameter
+  `Dw` and critical Reynolds number `Re_crit`.
+- 0.4.0 turns on FLS load aggregation by default; multi-BHE results change slightly (well
+  below 1 % of the FLS penalty). Untick it in the Field Layout tab for the previous results.
 
 ## Testing
 

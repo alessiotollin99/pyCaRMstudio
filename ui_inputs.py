@@ -164,22 +164,19 @@ def render_borehole_tab(pipe_type: str):
             st.number_input("Lp2tot (auto) [m]",        value=round(Lp2tot, 4), disabled=True, key="Lp2_auto")
             pipe_params["N_hel"]   = N_hel
             pipe_params["Lp2tot"]  = Lp2tot
-
-    # --- cross-section diagram ---
-    _svg_map = {
-        "SingleUtube": "single_utube.svg",
-        "DoubleUtube": "double_utube.svg",
-    }
-    _svg_file = _svg_map.get(pipe_type)
-    if _svg_file:
-        import pathlib as _pl
-        _svg_path = _pl.Path(__file__).parent / _svg_file
-        if _svg_path.exists():
-            st.divider()
-            st.caption("Pipe configuration — cross section")
-            col_img, _ = st.columns([1, 1])
-            with col_img:
-                st.image(str(_svg_path))
+            # Same formulas as carm's Helical (VDI Heat Atlas G3); the wall
+            # thickness is pipe1_thick because that is what app.py passes as
+            # Helical's single pipe_thick.
+            Dw, Re_crit = _helical_curvature(
+                pipe_params["rih"], pipe_params["Dpi2"],
+                pipe_params["pipe1_thick"], pipe_params["P_hel"],
+            )
+            st.number_input("Curvature diameter Dw (auto) [m]", value=round(Dw, 4), disabled=True,
+                            help="Helix diameter at the pipe centreline, corrected for the pitch.",
+                            key="Dw_auto")
+            st.number_input("Critical Reynolds Re_crit (auto) [-]", value=round(Re_crit), disabled=True,
+                            help="Laminar/turbulent transition of the coiled pipe (Schmidt, 1967).",
+                            key="Re_crit_auto")
 
     variable_props = render_variable_props_section(pipe_type, D0)
 
@@ -190,6 +187,14 @@ def render_borehole_tab(pipe_type: str):
 # =============================================================================
 # Variable grout properties (soil moisture / irrigation) — Helical only
 # =============================================================================
+
+def _helical_curvature(rih: float, Dpi2: float, pipe_thick: float, P: float) -> tuple[float, float]:
+    """Curvature diameter Dw and critical Reynolds number of the helix pipe."""
+    Dc = 2.0 * (rih + Dpi2 / 2 + pipe_thick)
+    Dw = Dc * (1.0 + (P / (np.pi * Dc)) ** 2)
+    Re_crit = 2300.0 * (1.0 + 8.6 * (Dpi2 / Dw) ** 0.45)
+    return Dw, Re_crit
+
 
 def render_variable_props_section(pipe_type: str, D0: float) -> dict:
     """
@@ -501,9 +506,28 @@ def render_field_tab(mode: str):
         x_max = st.number_input("Field x_max [m]", value=d["x_max"], key="cfg_field_x_max")
         y_max = st.number_input("Field y_max [m]", value=d["y_max"], key="cfg_field_y_max")
 
+    with st.expander("FLS thermal interference (advanced)"):
+        fls_aggregation = st.checkbox(
+            "Load aggregation (faster)", value=d["fls_aggregation"], key="cfg_field_fls_aggregation",
+            help="Averages older heat loads over ever wider time cells, so each step takes "
+                 "roughly the same time. Off = exact full superposition, which is slower on "
+                 "long runs but reuses the FLS responses cached in results/fls_cache.",
+        )
+        fls_image = st.checkbox(
+            "Include image source", value=d["fls_image"], key="cfg_field_fls_image",
+            help="Adds the image part of the Finite Line Source (adiabatic ground surface).",
+        )
+        fls_mode = st.selectbox(
+            "FLS method", ["sqrt", "continuous"],
+            index=["sqrt", "continuous"].index(d["fls_mode"]), key="cfg_field_fls_mode",
+            help="sqrt: one evaluation at the RMS distance (cheaper). "
+                 "continuous: averaged over points on the receiver's equivalent-radius circle (more accurate).",
+        )
+
     out = dict(
         n_bhes=n_bhes, layout=layout,
         x_min=x_min, y_min=y_min, x_max=x_max, y_max=y_max,
+        fls_aggregation=fls_aggregation, fls_image=fls_image, fls_mode=fls_mode,
     )
 
     if mode == "Multi BHE — Series":

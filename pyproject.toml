@@ -1,6 +1,6 @@
 [project]
 name = "pyCaRMstudio"
-version = "0.1.0"
+version = "0.2.0"
 description = "Streamlit web interface for the pyCaRM-BHE borehole heat exchanger simulation library"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ dependencies = [
     "openpyxl>=3.1",
     "numpy>=2.0",
     "CoolProp>=7.0",
-    "pyCaRM-BHE>=0.2.2",
+    "pyCaRM-BHE>=0.4.0",
 ]
 
 [project.optional-dependencies]
